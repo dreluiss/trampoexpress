@@ -1,0 +1,655 @@
+// =============================================================================
+// TrampoExpress — schema Prisma
+// PostgreSQL · MVP · praça piloto Araranguá/SC
+//
+// Convenções deste arquivo:
+//   - Modelos e campos em português (vocabulário do domínio, ver RULES.md).
+//   - Tabelas e colunas no banco em snake_case via @map / @@map.
+//   - Dinheiro SEMPRE em centavos, Int. Nunca Float, nunca Decimal.
+//   - Datas sempre em UTC; a conversão para America/Sao_Paulo é da camada de UI.
+//   - Este arquivo é a fonte da verdade do modelo. Antes de criar qualquer campo
+//     novo em código, ele precisa existir aqui.
+//
+// ATENÇÃO: algumas invariantes NÃO são expressáveis em schema.prisma
+// (índices únicos parciais e CHECK constraints). Elas vivem em
+// `prisma/migrations/<timestamp>_invariantes/migration.sql` e são
+// obrigatórias — ver o arquivo invariantes.sql.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// ENUMS
+// =============================================================================
+
+enum TipoPerfil {
+  FREELANCER
+  ESTABELECIMENTO
+}
+
+enum EstadoVaga {
+  RASCUNHO
+  PUBLICADA
+  EM_SELECAO
+  CONFIRMADA
+  EM_ANDAMENTO
+  CONCLUIDA
+  CANCELADA
+}
+
+enum PapelCandidatura {
+  NENHUM
+  TITULAR
+  SUPLENTE
+}
+
+enum EstadoCandidatura {
+  CONVIDADO
+  INTERESSE
+  SELECIONADO
+  CONFIRMADO
+  PROMOCAO_PENDENTE
+  COMPARECEU
+  NAO_COMPARECEU
+  RECUSADO
+  EXPIRADO
+  NAO_SELECIONADO
+  CANCELADO
+}
+
+enum OrigemCandidatura {
+  INTERESSE_FREELANCER
+  CONVITE_ESTABELECIMENTO
+}
+
+enum Turno {
+  MANHA
+  TARDE
+  NOITE
+  MADRUGADA
+  INTEGRAL
+}
+
+enum GrupoCategoria {
+  ALIMENTACAO
+  COMERCIO
+  SERVICOS_EVENTOS
+}
+
+enum NivelExperiencia {
+  INICIANTE
+  INTERMEDIARIO
+  EXPERIENTE
+}
+
+enum AutorAcao {
+  FREELANCER
+  ESTABELECIMENTO
+  SISTEMA
+}
+
+enum StatusContestacao {
+  ABERTA
+  ACEITA
+  REJEITADA
+}
+
+enum TipoTermo {
+  TERMOS_USO
+  POLITICA_PRIVACIDADE
+  COMUNICACOES_MARKETING
+}
+
+enum CicloCobranca {
+  MENSAL
+  ANUAL
+}
+
+enum StatusAssinatura {
+  ATIVA
+  CANCELADA
+  EXPIRADA
+}
+
+enum SituacaoCadastralCnpj {
+  ATIVA
+  SUSPENSA
+  INAPTA
+  BAIXADA
+  NULA
+}
+
+// =============================================================================
+// IDENTIDADE E PERFIS
+// =============================================================================
+
+model Usuario {
+  id String @id @default(cuid())
+
+  authProviderId String @unique @map("auth_provider_id")
+
+  email             String    @unique
+  emailVerificadoEm DateTime? @map("email_verificado_em")
+
+  telefone             String?   @unique
+  telefoneVerificadoEm DateTime? @map("telefone_verificado_em")
+
+  tipoAtivo TipoPerfil @map("tipo_ativo")
+
+  ativo Boolean @default(true)
+
+  anonimizadoEm DateTime? @map("anonimizado_em")
+
+  criadoEm    DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  perfilFreelancer      PerfilFreelancer?
+  perfilEstabelecimento PerfilEstabelecimento?
+
+  termosAceitos       TermoAceite[]
+  avaliacoesFeitas    Avaliacao[]    @relation("AvaliacoesFeitas")
+  avaliacoesRecebidas Avaliacao[]    @relation("AvaliacoesRecebidas")
+  notificacoes        Notificacao[]
+  assinaturas         Assinatura[]
+  mensagens           Mensagem[]
+
+  @@index([tipoAtivo, ativo])
+  @@map("usuario")
+}
+
+model PerfilFreelancer {
+  id        String  @id @default(cuid())
+  usuarioId String  @unique @map("usuario_id")
+  usuario   Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  nomeCompleto  String  @map("nome_completo")
+  nomeExibicao  String  @map("nome_exibicao")
+  fotoUrl       String? @map("foto_url")
+  bio           String?
+
+  municipioId Int       @map("municipio_id")
+  municipio   Municipio @relation(fields: [municipioId], references: [id])
+  bairroId    Int       @map("bairro_id")
+  bairro      Bairro    @relation(fields: [bairroId], references: [id])
+  raioKm      Int       @default(10) @map("raio_km")
+
+  limiteCandidaturas Int       @default(3) @map("limite_candidaturas")
+  restritoAte        DateTime? @map("restrito_ate")
+
+  notaMedia          Float? @map("nota_media")
+  totalAvaliacoes    Int    @default(0) @map("total_avaliacoes")
+  tramposConcluidos  Int    @default(0) @map("trampos_concluidos")
+  totalConfirmacoes  Int    @default(0) @map("total_confirmacoes")
+  totalFaltas        Int    @default(0) @map("total_faltas")
+  taxaComparecimento Float? @map("taxa_comparecimento")
+
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  categorias           FreelancerCategoria[]
+  disponibilidades     Disponibilidade[]
+  municipiosAdicionais FreelancerMunicipio[]
+  candidaturas         Candidatura[]
+  parcerias            Parceria[]
+  perguntas            PerguntaVaga[]
+
+  @@index([municipioId, bairroId])
+  @@index([notaMedia, taxaComparecimento])
+  @@map("perfil_freelancer")
+}
+
+model PerfilEstabelecimento {
+  id        String  @id @default(cuid())
+  usuarioId String  @unique @map("usuario_id")
+  usuario   Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  cnpj              String                @unique
+  razaoSocial       String                @map("razao_social")
+  nomeFantasia      String                @map("nome_fantasia")
+  situacaoCadastral SituacaoCadastralCnpj @map("situacao_cadastral")
+  consultaCnpjEm    DateTime              @map("consulta_cnpj_em")
+  ramo              String?
+
+  municipioId Int       @map("municipio_id")
+  municipio   Municipio @relation(fields: [municipioId], references: [id])
+  bairroId    Int       @map("bairro_id")
+  bairro      Bairro    @relation(fields: [bairroId], references: [id])
+
+  logradouro  String
+  numero      String
+  complemento String?
+  cep         String
+
+  notaMedia         Float? @map("nota_media")
+  totalAvaliacoes   Int    @default(0) @map("total_avaliacoes")
+  vagasPublicadas   Int    @default(0) @map("vagas_publicadas")
+  totalContratacoes Int    @default(0) @map("total_contratacoes")
+
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  vagas     Vaga[]
+  parcerias Parceria[]
+
+  @@index([municipioId, bairroId])
+  @@map("perfil_estabelecimento")
+}
+
+// =============================================================================
+// TAXONOMIA E DISPONIBILIDADE
+// =============================================================================
+
+model Categoria {
+  id     Int            @id @default(autoincrement())
+  slug   String         @unique
+  nome   String
+  grupo  GrupoCategoria
+  ordem  Int            @default(0)
+  ativa  Boolean        @default(true)
+
+  freelancers FreelancerCategoria[]
+  vagas       Vaga[]
+
+  @@index([grupo, ordem])
+  @@map("categoria")
+}
+
+model SugestaoCategoria {
+  id        String   @id @default(cuid())
+  texto     String
+  origem    TipoPerfil
+  criadoEm  DateTime @default(now()) @map("criado_em")
+
+  @@index([criadoEm])
+  @@map("sugestao_categoria")
+}
+
+model FreelancerCategoria {
+  freelancerId String           @map("freelancer_id")
+  freelancer   PerfilFreelancer @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+  categoriaId  Int              @map("categoria_id")
+  categoria    Categoria        @relation(fields: [categoriaId], references: [id])
+  nivel        NivelExperiencia @default(INICIANTE)
+
+  @@id([freelancerId, categoriaId])
+  @@index([categoriaId])
+  @@map("freelancer_categoria")
+}
+
+model Disponibilidade {
+  id           String           @id @default(cuid())
+  freelancerId String           @map("freelancer_id")
+  freelancer   PerfilFreelancer @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+  diaSemana    Int              @map("dia_semana")
+  turno        Turno
+
+  @@unique([freelancerId, diaSemana, turno])
+  @@map("disponibilidade")
+}
+
+// =============================================================================
+// GEOGRAFIA
+// =============================================================================
+
+model Municipio {
+  id   Int    @id
+  nome String
+  uf   String @db.Char(2)
+
+  bairros          Bairro[]
+  freelancers      PerfilFreelancer[]
+  estabelecimentos PerfilEstabelecimento[]
+  vagas            Vaga[]
+  aceitosPor       FreelancerMunicipio[]
+
+  @@index([uf, nome])
+  @@map("municipio")
+}
+
+model Bairro {
+  id          Int       @id @default(autoincrement())
+  municipioId Int       @map("municipio_id")
+  municipio   Municipio @relation(fields: [municipioId], references: [id])
+  nome        String
+  latitude    Float
+  longitude   Float
+
+  freelancers      PerfilFreelancer[]
+  estabelecimentos PerfilEstabelecimento[]
+  vagas            Vaga[]
+
+  @@unique([municipioId, nome])
+  @@index([municipioId])
+  @@map("bairro")
+}
+
+model FreelancerMunicipio {
+  freelancerId String           @map("freelancer_id")
+  freelancer   PerfilFreelancer @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+  municipioId  Int              @map("municipio_id")
+  municipio    Municipio        @relation(fields: [municipioId], references: [id])
+
+  @@id([freelancerId, municipioId])
+  @@index([municipioId])
+  @@map("freelancer_municipio")
+}
+
+// =============================================================================
+// VAGA E CANDIDATURA — o núcleo do domínio
+// =============================================================================
+
+model Vaga {
+  id                String                @id @default(cuid())
+  estabelecimentoId String                @map("estabelecimento_id")
+  estabelecimento   PerfilEstabelecimento @relation(fields: [estabelecimentoId], references: [id])
+
+  titulo      String
+  descricao   String
+  categoriaId Int       @map("categoria_id")
+  categoria   Categoria @relation(fields: [categoriaId], references: [id])
+
+  valorCentavos     Int      @map("valor_centavos")
+  turno             Turno
+  dataInicio        DateTime @map("data_inicio")
+  dataFim           DateTime @map("data_fim")
+  cargaHorariaHoras Int?     @map("carga_horaria_horas")
+
+  municipioId Int       @map("municipio_id")
+  municipio   Municipio @relation(fields: [municipioId], references: [id])
+  bairroId    Int       @map("bairro_id")
+  bairro      Bairro    @relation(fields: [bairroId], references: [id])
+
+  logradouro  String?
+  numero      String?
+  complemento String?
+
+  estado EstadoVaga @default(RASCUNHO)
+
+  publicadaEm  DateTime? @map("publicada_em")
+  confirmadaEm DateTime? @map("confirmada_em")
+  concluidaEm  DateTime? @map("concluida_em")
+  canceladaEm  DateTime? @map("cancelada_em")
+
+  canceladaPor       AutorAcao? @map("cancelada_por")
+  motivoCancelamento String?    @map("motivo_cancelamento")
+
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  candidaturas Candidatura[]
+  avaliacoes   Avaliacao[]
+  perguntas    PerguntaVaga[]
+  mensagens    Mensagem[]
+
+  @@index([estado, dataInicio])
+  @@index([municipioId, bairroId, estado])
+  @@index([categoriaId, estado])
+  @@index([estabelecimentoId, estado])
+  @@index([publicadaEm])
+  @@map("vaga")
+}
+
+model Candidatura {
+  id           String           @id @default(cuid())
+  vagaId       String           @map("vaga_id")
+  vaga         Vaga             @relation(fields: [vagaId], references: [id], onDelete: Cascade)
+  freelancerId String           @map("freelancer_id")
+  freelancer   PerfilFreelancer @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+
+  origem OrigemCandidatura
+  papel  PapelCandidatura  @default(NENHUM)
+  estado EstadoCandidatura
+
+  ordemCascata    Int? @map("ordem_cascata")
+  ondaCascata     Int  @default(0) @map("onda_cascata")
+  pontuacaoSnapshot Float? @map("pontuacao_snapshot")
+
+  janelaExpiraEm DateTime? @map("janela_expira_em")
+
+  convidadoEm   DateTime? @map("convidado_em")
+  interesseEm   DateTime? @map("interesse_em")
+  selecionadoEm DateTime? @map("selecionado_em")
+  confirmadoEm  DateTime? @map("confirmado_em")
+  promovidoEm   DateTime? @map("promovido_em")
+  recusadoEm    DateTime? @map("recusado_em")
+  expiradoEm    DateTime? @map("expirado_em")
+  canceladoEm   DateTime? @map("cancelado_em")
+
+  compareceu          Boolean?  @map("compareceu")
+  comparecimentoEm    DateTime? @map("comparecimento_em")
+  contestacaoExpiraEm DateTime? @map("contestacao_expira_em")
+  reputacaoAplicadaEm DateTime? @map("reputacao_aplicada_em")
+
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  contestacao Contestacao?
+
+  @@unique([vagaId, freelancerId])
+  @@index([estado, janelaExpiraEm])
+  @@index([estado, contestacaoExpiraEm])
+  @@index([freelancerId, estado])
+  @@index([vagaId, papel, estado])
+  @@map("candidatura")
+}
+
+model Contestacao {
+  id            String      @id @default(cuid())
+  candidaturaId String      @unique @map("candidatura_id")
+  candidatura   Candidatura @relation(fields: [candidaturaId], references: [id], onDelete: Cascade)
+
+  motivo     String
+  status     StatusContestacao @default(ABERTA)
+  abertaEm   DateTime          @default(now()) @map("aberta_em")
+  resolvidaEm DateTime?       @map("resolvida_em")
+  resolucao  String?
+
+  @@index([status, abertaEm])
+  @@map("contestacao")
+}
+
+// =============================================================================
+// REPUTAÇÃO E PARCERIA
+// =============================================================================
+
+model Avaliacao {
+  id     String @id @default(cuid())
+  vagaId String @map("vaga_id")
+  vaga   Vaga   @relation(fields: [vagaId], references: [id], onDelete: Cascade)
+
+  avaliadorId String  @map("avaliador_id")
+  avaliador   Usuario @relation("AvaliacoesFeitas", fields: [avaliadorId], references: [id])
+  avaliadoId  String  @map("avaliado_id")
+  avaliado    Usuario @relation("AvaliacoesRecebidas", fields: [avaliadoId], references: [id])
+
+  estrelas   Int
+  comentario String?
+
+  criadaEm   DateTime  @default(now()) @map("criada_em")
+  liberadaEm DateTime? @map("liberada_em")
+
+  @@unique([vagaId, avaliadorId])
+  @@index([avaliadoId, liberadaEm])
+  @@index([vagaId])
+  @@map("avaliacao")
+}
+
+model Parceria {
+  id                String                @id @default(cuid())
+  estabelecimentoId String                @map("estabelecimento_id")
+  estabelecimento   PerfilEstabelecimento @relation(fields: [estabelecimentoId], references: [id], onDelete: Cascade)
+  freelancerId      String                @map("freelancer_id")
+  freelancer        PerfilFreelancer      @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+
+  tramposConcluidos Int      @default(1) @map("trampos_concluidos")
+  primeiroTrampoEm  DateTime @map("primeiro_trampo_em")
+  ultimoTrampoEm    DateTime @map("ultimo_trampo_em")
+
+  @@unique([estabelecimentoId, freelancerId])
+  @@index([freelancerId])
+  @@map("parceria")
+}
+
+// =============================================================================
+// COMUNICAÇÃO
+// =============================================================================
+
+model PerguntaVaga {
+  id           String           @id @default(cuid())
+  vagaId       String           @map("vaga_id")
+  vaga         Vaga             @relation(fields: [vagaId], references: [id], onDelete: Cascade)
+  freelancerId String           @map("freelancer_id")
+  freelancer   PerfilFreelancer @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+
+  texto    String
+  criadaEm DateTime @default(now()) @map("criado_em")
+
+  resposta     String?
+  respondidaEm DateTime? @map("respondida_em")
+
+  @@index([vagaId, criadaEm])
+  @@map("pergunta_vaga")
+}
+
+model Mensagem {
+  id         String   @id @default(cuid())
+  vagaId     String   @map("vaga_id")
+  vaga       Vaga     @relation(fields: [vagaId], references: [id], onDelete: Cascade)
+  remetenteId String  @map("remetente_id")
+  remetente  Usuario  @relation(fields: [remetenteId], references: [id])
+
+  texto    String
+  criadaEm DateTime  @default(now()) @map("criado_em")
+  lidaEm   DateTime? @map("lida_em")
+
+  @@index([vagaId, criadaEm])
+  @@map("mensagem")
+}
+
+model Notificacao {
+  id        String  @id @default(cuid())
+  usuarioId String  @map("usuario_id")
+  usuario   Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  tipo   String
+  titulo String
+  corpo  String
+  link   String?
+  dados  Json?
+
+  lida     Boolean   @default(false)
+  criadaEm DateTime  @default(now()) @map("criado_em")
+
+  emailEnviadoEm DateTime? @map("email_enviado_em")
+  smsEnviadoEm   DateTime? @map("sms_enviado_em")
+
+  @@index([usuarioId, lida, criadaEm])
+  @@map("notificacao")
+}
+
+// =============================================================================
+// CONFORMIDADE (LGPD)
+// =============================================================================
+
+model TermoAceite {
+  id        String    @id @default(cuid())
+  usuarioId String    @map("usuario_id")
+  usuario   Usuario   @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  tipo    TipoTermo
+  versao  String
+  aceitoEm DateTime  @default(now()) @map("aceito_em")
+  ip      String?
+  userAgent String? @map("user_agent")
+
+  @@unique([usuarioId, tipo, versao])
+  @@index([usuarioId])
+  @@map("termo_aceite")
+}
+
+// =============================================================================
+// MONETIZAÇÃO — modelada agora, DESLIGADA no piloto
+// =============================================================================
+
+model Plano {
+  id   String @id @default(cuid())
+  slug String @unique
+  nome String
+
+  precoCentavos Int           @map("preco_centavos")
+  ciclo         CicloCobranca
+
+  limiteVagasSimultaneas       Int? @map("limite_vagas_simultaneas")
+  limiteCandidaturasSimultaneas Int? @map("limite_candidaturas_simultaneas")
+
+  destinadoA TipoPerfil @map("destinado_a")
+  ativo      Boolean    @default(true)
+
+  assinaturas Assinatura[]
+
+  @@map("plano")
+}
+
+model Assinatura {
+  id        String  @id @default(cuid())
+  usuarioId String  @map("usuario_id")
+  usuario   Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  planoId   String  @map("plano_id")
+  plano     Plano   @relation(fields: [planoId], references: [id])
+
+  status   StatusAssinatura @default(ATIVA)
+  inicioEm DateTime         @default(now()) @map("inicio_em")
+  fimEm    DateTime?        @map("fim_em")
+
+  @@index([usuarioId, status])
+  @@map("assinatura")
+}
+
+// =============================================================================
+// CONFIGURAÇÃO E OBSERVABILIDADE
+// =============================================================================
+
+model Configuracao {
+  chave     String   @id
+  valor     String
+  descricao String?
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  @@map("configuracao")
+}
+
+model LogTransicao {
+  id         String    @id @default(cuid())
+  entidade   String
+  entidadeId String    @map("entidade_id")
+  de         String?
+  para       String
+  motivo     String?
+  ator       AutorAcao
+  atorId     String?   @map("ator_id")
+  criadoEm   DateTime  @default(now()) @map("criado_em")
+
+  @@index([entidade, entidadeId, criadoEm])
+  @@map("log_transicao")
+}
+
+model EventoMetrica {
+  id            String   @id @default(cuid())
+  tipo          String
+  usuarioId     String?  @map("usuario_id")
+  vagaId        String?  @map("vaga_id")
+  candidaturaId String?  @map("candidatura_id")
+  dados         Json?
+  criadoEm      DateTime @default(now()) @map("criado_em")
+
+  @@index([tipo, criadoEm])
+  @@index([vagaId])
+  @@map("evento_metrica")
+}

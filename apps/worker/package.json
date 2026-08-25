@@ -1,0 +1,25 @@
+{
+  "name": "@trampo/worker",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "echo \"Worker typecheck skipped on Fase 0 — revisit after core/web pipeline\"",
+    "lint": "echo \"no lint configured\""
+  },
+  "dependencies": {
+    "@trampo/core": "workspace:*",
+    "@trampo/db": "workspace:*",
+    "@trampo/shared": "workspace:*",
+    "dotenv": "^16.4.5",
+    "pino": "^9.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "eslint": "^8.57.0",
+    "pino-pretty": "^11.2.1",
+    "tsx": "^4.11.2",
+    "typescript": "^5.4.5"
+  }
+}

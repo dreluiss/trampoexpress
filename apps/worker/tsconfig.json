@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": ".",
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@trampo/shared": ["../../packages/shared/src/index.ts"],
+      "@trampo/shared/*": ["../../packages/shared/src/*"],
+      "@trampo/core": ["../../packages/core/src/index.ts"],
+      "@trampo/core/*": ["../../packages/core/src/*"],
+      "@trampo/db": ["../../packages/db/src/index.ts"],
+      "@trampo/db/*": ["../../packages/db/src/*"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}
