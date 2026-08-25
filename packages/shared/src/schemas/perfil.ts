@@ -10,7 +10,10 @@ export const onboardingFreelancerEtapa1Schema = z.object({
   nomeCompleto: z.string().min(3).max(120),
   nomeExibicao: z.string().min(2).max(40),
   telefone: z.string().regex(/^[0-9]{12,13}$/, "Telefone deve ter 12 ou 13 dígitos"),
-  fotoUrl: z.string().url().optional(),
+  fotoUrl: z.union([
+    z.string().url("URL inválida"),
+    z.string().max(0),
+  ]).optional().or(z.null()),
 });
 
 export const onboardingFreelancerEtapa2Schema = z.object({

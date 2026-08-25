@@ -6,9 +6,12 @@ export const env = createEnv({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     TZ: z.string().default("UTC"),
     APP_URL: z.string().url().default("http://localhost:3000"),
-    DATABASE_URL: z.string().url(),
+    DATABASE_URL: z
+      .string()
+      .url()
+      .default("postgresql://postgres:postgres@localhost:5432/trampoexpress?schema=public&pgbouncer=true"),
     DIRECT_URL: z.string().url().optional(),
-    AUTH_SECRET: z.string().min(1),
+    AUTH_SECRET: z.string().min(1).default("dev-secret-minimo-32caracteres-aqui-00000000"),
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
     RESEND_API_KEY: z.string().optional(),

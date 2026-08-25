@@ -1,15 +1,15 @@
 import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
-import Credentials from "next-auth/providers/credentials";
-import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "@trampo/db";
 import { env } from "@/env";
 import { TipoPerfil } from "@trampo/shared";
-import { z } from "zod";
+import { TrampoExpressAuthAdapter } from "@/lib/authAdapter";
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
-  adapter: PrismaAdapter(prisma as any),
+  adapter: TrampoExpressAuthAdapter(prisma),
   session: { strategy: "jwt" },
+  secret: env.AUTH_SECRET,
+  trustHost: true,
   pages: {
     signIn: "/login",
     newUser: "/escolher-perfil",
