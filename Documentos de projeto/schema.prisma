@@ -1,0 +1,714 @@
+// =============================================================================
+// TrampoExpress — schema Prisma
+// PostgreSQL · MVP · praça piloto Araranguá/SC
+//
+// Convenções deste arquivo:
+//   - Modelos e campos em português (vocabulário do domínio, ver RULES.md).
+//   - Tabelas e colunas no banco em snake_case via @map / @@map.
+//   - Dinheiro SEMPRE em centavos, Int. Nunca Float, nunca Decimal.
+//   - Datas sempre em UTC; a conversão para America/Sao_Paulo é da camada de UI.
+//   - Este arquivo é a fonte da verdade do modelo. Antes de criar qualquer campo
+//     novo em código, ele precisa existir aqui.
+//
+// ATENÇÃO: algumas invariantes NÃO são expressáveis em schema.prisma
+// (índices únicos parciais e CHECK constraints). Elas vivem em
+// `prisma/migrations/<timestamp>_invariantes/migration.sql` e são
+// obrigatórias — ver o arquivo invariantes.sql que acompanha este schema.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// ENUMS
+// =============================================================================
+
+enum TipoPerfil {
+  FREELANCER
+  ESTABELECIMENTO
+}
+
+enum EstadoVaga {
+  RASCUNHO
+  PUBLICADA // aberta, recebendo interesse
+  EM_SELECAO // estabelecimento analisando candidatos
+  CONFIRMADA // titular confirmado (aceite mútuo concluído)
+  EM_ANDAMENTO // data de início alcançada
+  CONCLUIDA
+  CANCELADA
+}
+
+enum PapelCandidatura {
+  NENHUM
+  TITULAR
+  SUPLENTE
+}
+
+enum EstadoCandidatura {
+  CONVIDADO // estabelecimento convidou; aguarda o freelancer topar ser considerado
+  INTERESSE // no pool de candidatos da vaga
+  SELECIONADO // escolhido como titular ou suplente; aguarda aceite dos termos
+  CONFIRMADO // aceitou os termos
+  PROMOCAO_PENDENTE // suplente acionado; janela curta para confirmar
+  COMPARECEU
+  NAO_COMPARECEU
+  RECUSADO // recusou a seleção ou a promoção — sem penalidade
+  EXPIRADO // não respondeu dentro da janela
+  NAO_SELECIONADO // vaga preenchida por outro
+  CANCELADO // desistiu depois de confirmar
+}
+
+enum OrigemCandidatura {
+  INTERESSE_FREELANCER
+  CONVITE_ESTABELECIMENTO
+}
+
+enum Turno {
+  MANHA
+  TARDE
+  NOITE
+  MADRUGADA
+  INTEGRAL
+}
+
+enum GrupoCategoria {
+  ALIMENTACAO
+  COMERCIO
+  SERVICOS_EVENTOS
+}
+
+enum NivelExperiencia {
+  INICIANTE
+  INTERMEDIARIO
+  EXPERIENTE
+}
+
+enum AutorAcao {
+  FREELANCER
+  ESTABELECIMENTO
+  SISTEMA
+}
+
+enum StatusContestacao {
+  ABERTA
+  ACEITA // contestação procedente: falta removida
+  REJEITADA // falta mantida
+}
+
+enum TipoTermo {
+  TERMOS_USO
+  POLITICA_PRIVACIDADE
+  COMUNICACOES_MARKETING
+}
+
+enum CicloCobranca {
+  MENSAL
+  ANUAL
+}
+
+enum StatusAssinatura {
+  ATIVA
+  CANCELADA
+  EXPIRADA
+}
+
+enum SituacaoCadastralCnpj {
+  ATIVA
+  SUSPENSA
+  INAPTA
+  BAIXADA
+  NULA
+}
+
+// =============================================================================
+// IDENTIDADE E PERFIS
+// =============================================================================
+
+/// Conta de acesso. Um usuário pode, no futuro, ter os dois perfis;
+/// `tipoAtivo` diz qual painel ele está usando agora.
+model Usuario {
+  id String @id @default(cuid())
+
+  /// Subject do provedor de autenticação (Auth.js / Clerk). Nunca reutilizar.
+  authProviderId String @unique @map("auth_provider_id")
+
+  email             String    @unique
+  emailVerificadoEm DateTime? @map("email_verificado_em")
+
+  telefone             String?   @unique
+  telefoneVerificadoEm DateTime? @map("telefone_verificado_em")
+
+  tipoAtivo TipoPerfil @map("tipo_ativo")
+
+  ativo Boolean @default(true)
+
+  /// LGPD: exclusão é anonimização, não DELETE. Preserva a integridade das
+  /// avaliações já emitidas a terceiros. Ver RULES.md § Exclusão de conta.
+  anonimizadoEm DateTime? @map("anonimizado_em")
+
+  criadoEm    DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  perfilFreelancer      PerfilFreelancer?
+  perfilEstabelecimento PerfilEstabelecimento?
+
+  termosAceitos       TermoAceite[]
+  avaliacoesFeitas    Avaliacao[]    @relation("AvaliacoesFeitas")
+  avaliacoesRecebidas Avaliacao[]    @relation("AvaliacoesRecebidas")
+  notificacoes        Notificacao[]
+  assinaturas         Assinatura[]
+  mensagens           Mensagem[]
+
+  @@index([tipoAtivo, ativo])
+  @@map("usuario")
+}
+
+model PerfilFreelancer {
+  id        String  @id @default(cuid())
+  usuarioId String  @unique @map("usuario_id")
+  usuario   Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  /// Nome completo NUNCA é exposto antes do aceite mútuo. Ver RULES.md § Privacidade.
+  nomeCompleto  String  @map("nome_completo")
+  /// Primeiro nome ou apelido — este sim é público.
+  nomeExibicao  String  @map("nome_exibicao")
+  fotoUrl       String? @map("foto_url")
+  bio           String?
+
+  municipioId Int       @map("municipio_id")
+  municipio   Municipio @relation(fields: [municipioId], references: [id])
+  bairroId    Int       @map("bairro_id")
+  bairro      Bairro    @relation(fields: [bairroId], references: [id])
+  raioKm      Int       @default(10) @map("raio_km")
+
+  /// Regido por reputação, nunca por pagamento. Ver RULES.md § Limite de candidaturas.
+  limiteCandidaturas Int       @default(3) @map("limite_candidaturas")
+  /// Restrição temporária após faltas. Null = sem restrição.
+  restritoAte        DateTime? @map("restrito_ate")
+
+  // --- agregados denormalizados, recalculados pelo worker ---
+  // Existem para o ranking não fazer varredura a cada consulta.
+  // NUNCA escrever direto: usar as funções de packages/core.
+  notaMedia          Float? @map("nota_media")
+  totalAvaliacoes    Int    @default(0) @map("total_avaliacoes")
+  tramposConcluidos  Int    @default(0) @map("trampos_concluidos")
+  totalConfirmacoes  Int    @default(0) @map("total_confirmacoes")
+  totalFaltas        Int    @default(0) @map("total_faltas")
+  taxaComparecimento Float? @map("taxa_comparecimento")
+
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  categorias          FreelancerCategoria[]
+  disponibilidades    Disponibilidade[]
+  municipiosAdicionais FreelancerMunicipio[]
+  candidaturas        Candidatura[]
+  parcerias           Parceria[]
+  perguntas           PerguntaVaga[]
+
+  @@index([municipioId, bairroId])
+  @@index([notaMedia, taxaComparecimento])
+  @@map("perfil_freelancer")
+}
+
+model PerfilEstabelecimento {
+  id        String  @id @default(cuid())
+  usuarioId String  @unique @map("usuario_id")
+  usuario   Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  /// Somente dígitos, 14 caracteres. Validado na BrasilAPI antes de gravar.
+  cnpj              String                @unique
+  razaoSocial       String                @map("razao_social")
+  nomeFantasia      String                @map("nome_fantasia")
+  situacaoCadastral SituacaoCadastralCnpj @map("situacao_cadastral")
+  consultaCnpjEm    DateTime              @map("consulta_cnpj_em")
+  ramo              String?
+
+  municipioId Int       @map("municipio_id")
+  municipio   Municipio @relation(fields: [municipioId], references: [id])
+  bairroId    Int       @map("bairro_id")
+  bairro      Bairro    @relation(fields: [bairroId], references: [id])
+
+  /// Endereço detalhado NUNCA é exposto antes do aceite mútuo.
+  logradouro  String
+  numero      String
+  complemento String?
+  cep         String
+
+  // --- agregados denormalizados ---
+  notaMedia         Float? @map("nota_media")
+  totalAvaliacoes   Int    @default(0) @map("total_avaliacoes")
+  vagasPublicadas   Int    @default(0) @map("vagas_publicadas")
+  totalContratacoes Int    @default(0) @map("total_contratacoes")
+
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  vagas     Vaga[]
+  parcerias Parceria[]
+
+  @@index([municipioId, bairroId])
+  @@map("perfil_estabelecimento")
+}
+
+// =============================================================================
+// TAXONOMIA E DISPONIBILIDADE
+// =============================================================================
+
+/// Lista fechada e curada. Texto livre do usuário vai para `SugestaoCategoria`,
+/// nunca para cá, e nunca alimenta busca ou ranking.
+model Categoria {
+  id     Int            @id @default(autoincrement())
+  slug   String         @unique
+  nome   String
+  grupo  GrupoCategoria
+  ordem  Int            @default(0)
+  ativa  Boolean        @default(true)
+
+  freelancers FreelancerCategoria[]
+  vagas       Vaga[]
+
+  @@index([grupo, ordem])
+  @@map("categoria")
+}
+
+/// O que as pessoas digitaram em "Outros". Insumo de análise para decidir
+/// quais categorias criar na próxima versão. Não aparece em busca.
+model SugestaoCategoria {
+  id        String   @id @default(cuid())
+  texto     String
+  origem    TipoPerfil
+  criadoEm  DateTime @default(now()) @map("criado_em")
+
+  @@index([criadoEm])
+  @@map("sugestao_categoria")
+}
+
+model FreelancerCategoria {
+  freelancerId String           @map("freelancer_id")
+  freelancer   PerfilFreelancer @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+  categoriaId  Int              @map("categoria_id")
+  categoria    Categoria        @relation(fields: [categoriaId], references: [id])
+  nivel        NivelExperiencia @default(INICIANTE)
+
+  @@id([freelancerId, categoriaId])
+  @@index([categoriaId])
+  @@map("freelancer_categoria")
+}
+
+model Disponibilidade {
+  id           String           @id @default(cuid())
+  freelancerId String           @map("freelancer_id")
+  freelancer   PerfilFreelancer @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+  /// 0 = domingo ... 6 = sábado
+  diaSemana    Int              @map("dia_semana")
+  turno        Turno
+
+  @@unique([freelancerId, diaSemana, turno])
+  @@map("disponibilidade")
+}
+
+// =============================================================================
+// GEOGRAFIA
+// =============================================================================
+
+/// Carga estática da base do IBGE. `id` é o código IBGE do município.
+model Municipio {
+  id   Int    @id
+  nome String
+  uf   String @db.Char(2)
+
+  bairros          Bairro[]
+  freelancers      PerfilFreelancer[]
+  estabelecimentos PerfilEstabelecimento[]
+  vagas            Vaga[]
+  aceitosPor       FreelancerMunicipio[]
+
+  @@index([uf, nome])
+  @@map("municipio")
+}
+
+/// Centroide geocodificado uma única vez na carga. Precisão aproximada é
+/// suficiente: a distância exibida ao usuário sempre diz "aprox.".
+model Bairro {
+  id          Int       @id @default(autoincrement())
+  municipioId Int       @map("municipio_id")
+  municipio   Municipio @relation(fields: [municipioId], references: [id])
+  nome        String
+  latitude    Float
+  longitude   Float
+
+  freelancers      PerfilFreelancer[]
+  estabelecimentos PerfilEstabelecimento[]
+  vagas            Vaga[]
+
+  @@unique([municipioId, nome])
+  @@index([municipioId])
+  @@map("bairro")
+}
+
+/// Municípios adicionais em que o freelancer aceita trabalhar, além do seu.
+model FreelancerMunicipio {
+  freelancerId String           @map("freelancer_id")
+  freelancer   PerfilFreelancer @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+  municipioId  Int              @map("municipio_id")
+  municipio    Municipio        @relation(fields: [municipioId], references: [id])
+
+  @@id([freelancerId, municipioId])
+  @@index([municipioId])
+  @@map("freelancer_municipio")
+}
+
+// =============================================================================
+// VAGA E CANDIDATURA — o núcleo do domínio
+// =============================================================================
+
+model Vaga {
+  id                 String                @id @default(cuid())
+  estabelecimentoId  String                @map("estabelecimento_id")
+  estabelecimento    PerfilEstabelecimento @relation(fields: [estabelecimentoId], references: [id])
+
+  titulo      String
+  descricao   String
+  categoriaId Int       @map("categoria_id")
+  categoria   Categoria @relation(fields: [categoriaId], references: [id])
+
+  /// Termos fechados pelo estabelecimento. A plataforma não negocia nem sugere.
+  valorCentavos     Int      @map("valor_centavos")
+  turno             Turno
+  dataInicio        DateTime @map("data_inicio")
+  dataFim           DateTime @map("data_fim")
+  cargaHorariaHoras Int?     @map("carga_horaria_horas")
+
+  municipioId Int       @map("municipio_id")
+  municipio   Municipio @relation(fields: [municipioId], references: [id])
+  bairroId    Int       @map("bairro_id")
+  bairro      Bairro    @relation(fields: [bairroId], references: [id])
+
+  /// Endereço do local de trabalho. Oculto até o aceite mútuo.
+  /// Se vazio, herda o endereço do estabelecimento.
+  logradouro  String?
+  numero      String?
+  complemento String?
+
+  estado EstadoVaga @default(RASCUNHO)
+
+  publicadaEm  DateTime? @map("publicada_em")
+  confirmadaEm DateTime? @map("confirmada_em")
+  concluidaEm  DateTime? @map("concluida_em")
+  canceladaEm  DateTime? @map("cancelada_em")
+
+  canceladaPor        AutorAcao? @map("cancelada_por")
+  motivoCancelamento  String?    @map("motivo_cancelamento")
+
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  candidaturas Candidatura[]
+  avaliacoes   Avaliacao[]
+  perguntas    PerguntaVaga[]
+  mensagens    Mensagem[]
+
+  @@index([estado, dataInicio])
+  @@index([municipioId, bairroId, estado])
+  @@index([categoriaId, estado])
+  @@index([estabelecimentoId, estado])
+  @@index([publicadaEm])
+  @@map("vaga")
+}
+
+/// Uma linha por par (vaga, freelancer). O papel de titular ou suplente é
+/// atribuído na seleção; a máquina de estados está em RULES.md e implementada
+/// em packages/core — não replicar as transições em outro lugar.
+model Candidatura {
+  id           String           @id @default(cuid())
+  vagaId       String           @map("vaga_id")
+  vaga         Vaga             @relation(fields: [vagaId], references: [id], onDelete: Cascade)
+  freelancerId String           @map("freelancer_id")
+  freelancer   PerfilFreelancer @relation(fields: [freelancerId], references: [id])
+
+  origem OrigemCandidatura
+  papel  PapelCandidatura  @default(NENHUM)
+  estado EstadoCandidatura
+
+  /// Posição na fila de cascata, definida no momento da seleção.
+  ordemCascata Int? @map("ordem_cascata")
+  /// Quantas ondas de cascata este freelancer já recebeu nesta vaga.
+  ondaCascata  Int  @default(0) @map("onda_cascata")
+
+  /// Pontuação do ranking congelada na seleção, para auditar decisões depois.
+  pontuacaoSnapshot Float? @map("pontuacao_snapshot")
+
+  /// Prazo para responder à seleção ou à promoção. O worker varre este campo.
+  /// NUNCA agendar com setTimeout. Ver RULES.md § Worker.
+  janelaExpiraEm DateTime? @map("janela_expira_em")
+
+  convidadoEm   DateTime? @map("convidado_em")
+  interesseEm   DateTime? @map("interesse_em")
+  selecionadoEm DateTime? @map("selecionado_em")
+  confirmadoEm  DateTime? @map("confirmado_em")
+  promovidoEm   DateTime? @map("promovido_em")
+  recusadoEm    DateTime? @map("recusado_em")
+  expiradoEm    DateTime? @map("expirado_em")
+  canceladoEm   DateTime? @map("cancelado_em")
+
+  /// Registrado pelo estabelecimento na conclusão. Null = ainda não registrado.
+  compareceu             Boolean?  @map("compareceu")
+  comparecimentoEm       DateTime? @map("comparecimento_em")
+  /// Fim da janela de 48h de contestação. Reputação só é afetada depois disso.
+  contestacaoExpiraEm    DateTime? @map("contestacao_expira_em")
+  reputacaoAplicadaEm    DateTime? @map("reputacao_aplicada_em")
+
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  contestacao Contestacao?
+
+  @@unique([vagaId, freelancerId])
+  /// Índice que o worker usa a cada minuto. Não remover.
+  @@index([estado, janelaExpiraEm])
+  @@index([estado, contestacaoExpiraEm])
+  @@index([freelancerId, estado])
+  @@index([vagaId, papel, estado])
+  @@map("candidatura")
+}
+
+model Contestacao {
+  id            String      @id @default(cuid())
+  candidaturaId String      @unique @map("candidatura_id")
+  candidatura   Candidatura @relation(fields: [candidaturaId], references: [id], onDelete: Cascade)
+
+  motivo    String
+  status    StatusContestacao @default(ABERTA)
+  abertaEm  DateTime          @default(now()) @map("aberta_em")
+  resolvidaEm DateTime?       @map("resolvida_em")
+  resolucao   String?
+
+  @@index([status, abertaEm])
+  @@map("contestacao")
+}
+
+// =============================================================================
+// REPUTAÇÃO E PARCERIA
+// =============================================================================
+
+/// Avaliação cega e bidirecional: `liberadaEm` só é preenchido quando os dois
+/// lados enviaram, ou quando o prazo de 7 dias vence. Antes disso, o conteúdo
+/// não pode sair da API para o avaliado.
+model Avaliacao {
+  id     String @id @default(cuid())
+  vagaId String @map("vaga_id")
+  vaga   Vaga   @relation(fields: [vagaId], references: [id], onDelete: Cascade)
+
+  avaliadorId String  @map("avaliador_id")
+  avaliador   Usuario @relation("AvaliacoesFeitas", fields: [avaliadorId], references: [id])
+  avaliadoId  String  @map("avaliado_id")
+  avaliado    Usuario @relation("AvaliacoesRecebidas", fields: [avaliadoId], references: [id])
+
+  /// 1 a 5. CHECK no banco, ver invariantes.sql.
+  estrelas   Int
+  comentario String?
+
+  criadaEm   DateTime  @default(now()) @map("criada_em")
+  liberadaEm DateTime? @map("liberada_em")
+
+  @@unique([vagaId, avaliadorId])
+  @@index([avaliadoId, liberadaEm])
+  @@index([vagaId])
+  @@map("avaliacao")
+}
+
+/// Carteira de Conexões. Alimenta o maior peso do ranking.
+/// Criada ou incrementada quando um trampo é concluído com comparecimento.
+model Parceria {
+  id                String                @id @default(cuid())
+  estabelecimentoId String                @map("estabelecimento_id")
+  estabelecimento   PerfilEstabelecimento @relation(fields: [estabelecimentoId], references: [id], onDelete: Cascade)
+  freelancerId      String                @map("freelancer_id")
+  freelancer        PerfilFreelancer      @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+
+  tramposConcluidos Int      @default(1) @map("trampos_concluidos")
+  primeiroTrampoEm  DateTime @map("primeiro_trampo_em")
+  ultimoTrampoEm    DateTime @map("ultimo_trampo_em")
+
+  @@unique([estabelecimentoId, freelancerId])
+  @@index([freelancerId])
+  @@map("parceria")
+}
+
+// =============================================================================
+// COMUNICAÇÃO
+// =============================================================================
+
+/// Antes do aceite mútuo NÃO existe chat. Só pergunta objetiva sobre a vaga,
+/// com resposta visível a todos os interessados.
+model PerguntaVaga {
+  id           String           @id @default(cuid())
+  vagaId       String           @map("vaga_id")
+  vaga         Vaga             @relation(fields: [vagaId], references: [id], onDelete: Cascade)
+  freelancerId String           @map("freelancer_id")
+  freelancer   PerfilFreelancer @relation(fields: [freelancerId], references: [id])
+
+  texto        String
+  criadaEm     DateTime @default(now()) @map("criada_em")
+
+  resposta     String?
+  respondidaEm DateTime? @map("respondida_em")
+
+  @@index([vagaId, criadaEm])
+  @@map("pergunta_vaga")
+}
+
+/// Liberado apenas após o aceite mútuo, para coordenação operacional.
+model Mensagem {
+  id         String   @id @default(cuid())
+  vagaId     String   @map("vaga_id")
+  vaga       Vaga     @relation(fields: [vagaId], references: [id], onDelete: Cascade)
+  remetenteId String  @map("remetente_id")
+  remetente  Usuario  @relation(fields: [remetenteId], references: [id])
+
+  texto    String
+  criadaEm DateTime  @default(now()) @map("criada_em")
+  lidaEm   DateTime? @map("lida_em")
+
+  @@index([vagaId, criadaEm])
+  @@map("mensagem")
+}
+
+model Notificacao {
+  id        String  @id @default(cuid())
+  usuarioId String  @map("usuario_id")
+  usuario   Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  tipo   String
+  titulo String
+  corpo  String
+  /// Deep link dentro do app, ex.: /vagas/abc123
+  link   String?
+  dados  Json?
+
+  lida     Boolean   @default(false)
+  criadaEm DateTime  @default(now()) @map("criada_em")
+
+  /// Registro do envio externo, para não duplicar disparo.
+  emailEnviadoEm DateTime? @map("email_enviado_em")
+  smsEnviadoEm   DateTime? @map("sms_enviado_em")
+
+  @@index([usuarioId, lida, criadaEm])
+  @@map("notificacao")
+}
+
+// =============================================================================
+// CONFORMIDADE (LGPD)
+// =============================================================================
+
+model TermoAceite {
+  id        String    @id @default(cuid())
+  usuarioId String    @map("usuario_id")
+  usuario   Usuario   @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  tipo    TipoTermo
+  versao  String
+  aceitoEm DateTime  @default(now()) @map("aceito_em")
+  ip      String?
+  userAgent String? @map("user_agent")
+
+  @@unique([usuarioId, tipo, versao])
+  @@index([usuarioId])
+  @@map("termo_aceite")
+}
+
+// =============================================================================
+// MONETIZAÇÃO — modelada agora, DESLIGADA no piloto
+// =============================================================================
+
+/// Nenhuma cobrança acontece durante o piloto. Estas tabelas existem para
+/// evitar migração custosa depois. A flag global vive em Configuracao,
+/// chave `cobranca_ativa`, valor "false".
+model Plano {
+  id   String @id @default(cuid())
+  slug String @unique
+  nome String
+
+  precoCentavos Int           @map("preco_centavos")
+  ciclo         CicloCobranca
+
+  limiteVagasSimultaneas       Int? @map("limite_vagas_simultaneas")
+  limiteCandidaturasSimultaneas Int? @map("limite_candidaturas_simultaneas")
+
+  destinadoA TipoPerfil @map("destinado_a")
+  ativo      Boolean    @default(true)
+
+  assinaturas Assinatura[]
+
+  @@map("plano")
+}
+
+model Assinatura {
+  id        String  @id @default(cuid())
+  usuarioId String  @map("usuario_id")
+  usuario   Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  planoId   String  @map("plano_id")
+  plano     Plano   @relation(fields: [planoId], references: [id])
+
+  status   StatusAssinatura @default(ATIVA)
+  inicioEm DateTime         @default(now()) @map("inicio_em")
+  fimEm    DateTime?        @map("fim_em")
+
+  @@index([usuarioId, status])
+  @@map("assinatura")
+}
+
+// =============================================================================
+// CONFIGURAÇÃO E OBSERVABILIDADE
+// =============================================================================
+
+/// Pesos do ranking, tamanhos de janela e flags. Ajustáveis sem deploy.
+/// Sementes obrigatórias listadas em RULES.md § Configuração.
+model Configuracao {
+  chave     String   @id
+  valor     String
+  descricao String?
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  @@map("configuracao")
+}
+
+/// Trilha de auditoria de mudança de estado. Barata de gravar e a única forma
+/// de entender depois por que uma vaga terminou como terminou.
+model LogTransicao {
+  id         String    @id @default(cuid())
+  entidade   String // "vaga" | "candidatura"
+  entidadeId String    @map("entidade_id")
+  de         String?
+  para       String
+  motivo     String?
+  ator       AutorAcao
+  atorId     String?   @map("ator_id")
+  criadoEm   DateTime  @default(now()) @map("criado_em")
+
+  @@index([entidade, entidadeId, criadoEm])
+  @@map("log_transicao")
+}
+
+/// Instrumentação das métricas do piloto. Gravada desde a fase 1 — sem isso
+/// o piloto começa cego. Ver RULES.md § Métricas.
+model EventoMetrica {
+  id            String   @id @default(cuid())
+  tipo          String
+  usuarioId     String?  @map("usuario_id")
+  vagaId        String?  @map("vaga_id")
+  candidaturaId String?  @map("candidatura_id")
+  dados         Json?
+  criadoEm      DateTime @default(now()) @map("criado_em")
+
+  @@index([tipo, criadoEm])
+  @@index([vagaId])
+  @@map("evento_metrica")
+}
